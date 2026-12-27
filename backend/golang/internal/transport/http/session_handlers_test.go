@@ -113,6 +113,43 @@ func TestGetSessionById_Found(t *testing.T) {
 	}
 }
 
+func TestGetSessionById_ConcurrentParticipantViews(t *testing.T) {
+	srv := newTestServer(t)
+	session := createSession(t, srv)
+	alice := joinSession(t, srv, session.Id, "Alice")
+	bob := joinSession(t, srv, session.Id, "Bob")
+	url := fmt.Sprintf("%s/api/sessions/%d", srv.URL, session.Id)
+	resp := postJSON(t, url+"/vote", poker.VoteRequest{UserId: alice.Id, Vote: "8"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("vote() status = %d", resp.StatusCode)
+	}
+
+	for _, viewer := range []poker.User{alice, bob} {
+		t.Run(viewer.Name, func(t *testing.T) {
+			t.Parallel()
+			resp, err := http.Get(fmt.Sprintf("%s?userId=%d", url, viewer.Id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var got poker.Session
+			if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.VotesInfo) != 2 || got.VotesInfo[0].Name != "Bob" || got.VotesInfo[1].Name != "Alice" {
+				t.Fatalf("unexpected participant order: %+v", got.VotesInfo)
+			}
+			want := ""
+			if viewer.Id == alice.Id {
+				want = "8"
+			}
+			if got.VotesInfo[1].Vote != want {
+				t.Errorf("Alice's vote = %q, want %q", got.VotesInfo[1].Vote, want)
+			}
+		})
+	}
+}
+
 func TestGetSessionById_UserNotFound(t *testing.T) {
 	srv := newTestServer(t)
 	session := createSession(t, srv)

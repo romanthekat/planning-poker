@@ -53,14 +53,17 @@ func (app *Application) getSessionById(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	session.Mutex().Lock()
 	user, ok := session.Users[userId]
 	if !ok {
+		session.Mutex().Unlock()
 		app.notFound(w)
 		return
 	}
 	app.sessionService.UpdateUserActiveness(sessionId, user)
-
 	maskedSession := app.sessionService.GetMaskedSessionForUser(*session, userId)
+	session.Mutex().Unlock()
+
 	err = json.NewEncoder(w).Encode(maskedSession)
 	if err != nil {
 		app.serverError(w, err)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"slices"
 	"testing"
 
 	"github.com/romanthekat/planning-poker/internal/poker"
@@ -227,6 +228,42 @@ func TestSessionService_GetMaskedSessionForUser_HidesOthersVotesUntilRevealed(t 
 			t.Errorf("GetMaskedSessionForUser() hid the viewer's own vote: got %q, want \"8\"", v.Vote)
 		}
 	}
+}
+
+func TestSessionService_GetMaskedSessionForUser_ParticipantOrder(t *testing.T) {
+	service := newTestService()
+	session := poker.NewSession(1)
+	session.Mutex().Lock()
+	defer session.Mutex().Unlock()
+	for i, name := range []string{"Zoe", "Ben", "Uma", "Dan", "Amy", "Eve", "Cal"} {
+		id := poker.UserId(i + 1)
+		session.Users[id] = &poker.User{Id: id, Name: name, Active: true}
+	}
+	session.Votes[1] = "2"
+	session.Votes[4] = "0.5"
+	session.Votes[5] = "13"
+	session.Votes[6] = "?"
+	session.Votes[7] = "2"
+
+	checkOrder := func(viewer poker.UserId, want []string) {
+		t.Helper()
+		masked := service.GetMaskedSessionForUser(*session, viewer)
+		var got []string
+		for _, vote := range masked.VotesInfo {
+			got = append(got, vote.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("hidden=%t, viewer=%d: order = %v, want %v", session.VotesHidden, viewer, got, want)
+		}
+	}
+
+	// Seeing one's own card must not change the order while voting.
+	waiting := []string{"Ben", "Uma", "Amy", "Cal", "Dan", "Eve", "Zoe"}
+	checkOrder(2, waiting)
+	checkOrder(5, waiting)
+
+	session.VotesHidden = false
+	checkOrder(5, []string{"Dan", "Cal", "Zoe", "Amy", "Eve", "Ben", "Uma"})
 }
 
 func TestSessionService_Create(t *testing.T) {

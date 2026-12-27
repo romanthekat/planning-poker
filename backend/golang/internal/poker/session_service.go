@@ -5,7 +5,6 @@ import (
 	"html"
 	"log"
 	"math/rand"
-	"sort"
 	"sync"
 	"time"
 
@@ -295,7 +294,7 @@ func (s *SessionService) GetMaskedSessionForUser(session Session, userId UserId)
 		votes = append(votes, vote)
 	}
 
-	sort.Sort(VotesByName(votes))
+	sortVotes(votes, session.VotesHidden)
 	session.VotesInfo = votes
 	return session
 }

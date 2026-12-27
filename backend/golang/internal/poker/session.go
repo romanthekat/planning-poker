@@ -1,6 +1,9 @@
 package poker
 
 import (
+	"cmp"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -71,16 +74,36 @@ type Vote struct {
 	CurrentUser bool   `json:"is_current_user"`
 }
 
-type VotesByName []Vote
-
-func (v VotesByName) Len() int {
-	return len(v)
+func sortVotes(votes []Vote, hidden bool) {
+	slices.SortFunc(votes, func(a, b Vote) int {
+		// Put pending participants first while voting and last after reveal.
+		if a.Voted != b.Voted {
+			if a.Voted == hidden {
+				return 1
+			}
+			return -1
+		}
+		if !hidden && a.Vote != b.Vote {
+			if order := compareCards(a.Vote, b.Vote); order != 0 {
+				return order
+			}
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
 }
 
-func (v VotesByName) Less(i, j int) bool {
-	return v[i].Name < v[j].Name
-}
-
-func (v VotesByName) Swap(i, j int) {
-	v[i], v[j] = v[j], v[i]
+// Numeric cards come before text cards such as "?".
+func compareCards(a, b string) int {
+	x, xErr := strconv.ParseFloat(a, 64)
+	y, yErr := strconv.ParseFloat(b, 64)
+	switch {
+	case xErr == nil && yErr == nil:
+		return cmp.Compare(x, y)
+	case xErr == nil:
+		return -1
+	case yErr == nil:
+		return 1
+	default:
+		return cmp.Compare(a, b)
+	}
 }
