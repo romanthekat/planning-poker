@@ -201,6 +201,37 @@ func TestHub_PingLoop_StopsOnContextCancel(t *testing.T) {
 	}
 }
 
+func TestHub_ShutdownClosesAllSessionsAndLateUpgrades(t *testing.T) {
+	hub := newTestHub()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	closed := make(chan error, 3)
+	connect := func(id poker.SessionId) {
+		server, client := wsPair(t)
+		go func() {
+			_, _, err := client.Read(ctx)
+			closed <- err
+		}()
+		hub.AddConnection(id, 1, server)
+	}
+
+	connect(1)
+	connect(2)
+	hub.Shutdown()
+	connect(3)
+	for range 3 {
+		if err := <-closed; websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Errorf("client read = %v, want a going-away close frame", err)
+		}
+	}
+	for id := poker.SessionId(1); id <= 3; id++ {
+		hub.Broadcast(id, func(poker.UserId) poker.Session {
+			t.Errorf("session %d still has a connection after shutdown", id)
+			return poker.Session{}
+		}, nil)
+	}
+}
+
 func TestHub_CloseSession_ClosesAllConnections(t *testing.T) {
 	hub := newTestHub()
 	const sessionId = poker.SessionId(1)

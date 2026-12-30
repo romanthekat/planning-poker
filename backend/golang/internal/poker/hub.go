@@ -39,7 +39,12 @@ func NewHub(errorLog, infoLog *log.Logger) *Hub {
 // previous connection already held for that user.
 func (h *Hub) AddConnection(sessionId SessionId, userId UserId, conn *websocket.Conn) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	if h.connections == nil {
+		// An upgrade that started before shutdown may finish afterwards.
+		h.mu.Unlock()
+		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+		return
+	}
 
 	conns, ok := h.connections[sessionId]
 	if !ok {
@@ -47,10 +52,31 @@ func (h *Hub) AddConnection(sessionId SessionId, userId UserId, conn *websocket.
 		h.connections[sessionId] = conns
 	}
 
-	if existing, ok := conns[userId]; ok {
+	existing := conns[userId]
+	conns[userId] = conn
+	h.mu.Unlock()
+	if existing != nil {
 		_ = existing.Close(websocket.StatusNormalClosure, "")
 	}
-	conns[userId] = conn
+}
+
+// Shutdown stops accepting connections and waits for close handshakes across
+// all sessions. A slow peer should not delay notifying the other clients.
+func (h *Hub) Shutdown() {
+	h.mu.Lock()
+	sessions := h.connections
+	h.connections = nil
+	h.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, conns := range sessions {
+		for _, conn := range conns {
+			wg.Go(func() {
+				_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+			})
+		}
+	}
+	wg.Wait()
 }
 
 func (h *Hub) removeConnection(sessionId SessionId, userId UserId) {
@@ -130,12 +156,16 @@ func (h *Hub) CloseSession(sessionId SessionId) {
 func (h *Hub) ReadLoop(c *websocket.Conn) {
 	for {
 		messageType, reader, err := c.Reader(context.Background())
-		h.infoLog.Println("websocket messageType: ", messageType)
 		if err != nil {
+			switch websocket.CloseStatus(err) {
+			case websocket.StatusNormalClosure, websocket.StatusGoingAway:
+				return // The peer completed the close handshake.
+			}
 			h.errorLog.Println(err)
 			_ = c.Close(websocket.StatusInternalError, "internal error")
 			return
 		}
+		h.infoLog.Println("websocket messageType: ", messageType)
 
 		buf := new(strings.Builder)
 		_, err = io.Copy(buf, reader)
